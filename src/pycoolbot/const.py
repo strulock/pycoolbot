@@ -36,6 +36,14 @@ COMPRESSED_CMDS: Final = frozenset({CMD_LOAD_PROFILE_GZIPPED, CMD_DASH_GZIPPED})
 #: Status returned in a RESPONSE frame's length field on success.
 STATUS_OK: Final = 200
 
+#: Login statuses that mean the credentials were refused.
+STATUS_USER_NOT_REGISTERED: Final = 5
+STATUS_NOT_ALLOWED: Final = 6
+AUTH_STATUSES: Final = frozenset({STATUS_USER_NOT_REGISTERED, STATUS_NOT_ALLOWED})
+
+#: A login status that clears on its own; retrying later is the right response.
+STATUS_QUOTA_LIMIT: Final = 2
+
 #: Observed non-OK statuses. The server returns these in place of a body length.
 STATUS_MESSAGES: Final = {
     2: "quota limit reached",

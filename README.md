@@ -51,6 +51,18 @@ pip install pycoolbot
 
 Requires Python 3.11+. The only dependency is `aiohttp`.
 
+## Errors
+
+Everything raised derives from `CoolbotError`:
+
+- `CoolbotAuthError`: the email and password were refused.
+- `CoolbotConnectionError`: the service could not be reached, the socket was
+  lost, or the service asked the client to back off. Retrying later is the
+  right response.
+- `CoolbotProtocolError`: the service answered in a way this library does not
+  understand, which most likely means the undocumented protocol has changed and
+  the library needs an update.
+
 ## Caveats
 
 The protocol was derived by observing the official web app and reading its bundle.
