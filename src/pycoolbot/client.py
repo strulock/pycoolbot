@@ -25,7 +25,9 @@ from .const import (
     LIVE_PINS,
     PIN_MAC_ADDRESS,
     PUSH_INTERVAL_SECONDS,
+    AUTH_STATUSES,
     STATUS_OK,
+    STATUS_QUOTA_LIMIT,
     WS_URL,
 )
 from .models import CoolbotDevice, build_devices, merge_dashboards, target_for
@@ -54,6 +56,16 @@ class CoolbotAuthError(CoolbotError):
 
 class CoolbotConnectionError(CoolbotError):
     """The socket could not be established or was lost."""
+
+
+class CoolbotProtocolError(CoolbotError):
+    """The service answered in a way this client does not understand.
+
+    The protocol is undocumented, so this most likely means the service has
+    changed and the library needs an update. Unlike CoolbotAuthError, asking
+    the user for their password again will not help, and unlike
+    CoolbotConnectionError, retrying is unlikely to either.
+    """
 
 
 def _discard(future: asyncio.Future[int]) -> None:
@@ -114,6 +126,8 @@ class CoolbotClient:
 
         self._responses: dict[int, asyncio.Future[int]] = {}
         self._profile_ready = asyncio.Event()
+        #: Set when the account profile arrived but could not be read.
+        self._profile_error: str | None = None
         self._snapshot_ready = asyncio.Event()
         #: Slots a subscription is currently waiting to hear pins for.
         self._replay_expected: set[str] = set()
@@ -154,9 +168,15 @@ class CoolbotClient:
         self._reader = asyncio.create_task(self._read_loop())
 
         status = await self._request(CMD_LOGIN, login_body(self._email, self._password))
-        if status != STATUS_OK:
-            # 5 = user not registered, 6 = not allowed; both mean bad credentials.
+        if status in AUTH_STATUSES:
             raise CoolbotAuthError(f"login rejected: {status_message(status)}")
+        if status == STATUS_QUOTA_LIMIT:
+            raise CoolbotConnectionError(f"login refused: {status_message(status)}")
+        if status != STATUS_OK:
+            # Anything else, "illegal command" above all, means the server no
+            # longer accepts the login this client sends: a protocol change,
+            # not a wrong password.
+            raise CoolbotProtocolError(f"login not understood: {status_message(status)}")
         # Deliberately without the address: consumers expose this logger to
         # their users, who share debug logs when asking for help.
         _LOGGER.debug("logged in")
@@ -327,11 +347,14 @@ class CoolbotClient:
         It comes back as its own frame rather than as a response body.
         """
         self._profile_ready.clear()
+        self._profile_error = None
         await self._send(CMD_LOAD_PROFILE_GZIPPED)
         try:
             await asyncio.wait_for(self._profile_ready.wait(), self._request_timeout)
         except asyncio.TimeoutError as err:
             raise CoolbotConnectionError("timed out waiting for the account profile") from err
+        if self._profile_error is not None:
+            raise CoolbotProtocolError(self._profile_error)
 
     async def async_ping(self) -> None:
         """Keep the connection alive."""
@@ -522,16 +545,19 @@ class CoolbotClient:
 
     def _handle_profile(self, frame: Frame) -> None:
         payload = inflate_json(frame.body)
-        if payload is None:
-            _LOGGER.debug("could not inflate frame cmd=%s", frame.cmd)
+        if payload is None or not isinstance(payload, dict):
+            _LOGGER.debug("could not read frame cmd=%s", frame.cmd)
+            if frame.cmd == CMD_LOAD_PROFILE_GZIPPED:
+                # Waiting out the timeout would report this as a network
+                # problem; it is the profile format that has changed.
+                self._profile_error = "account profile could not be read"
+                self._profile_ready.set()
             return
 
-        if isinstance(payload, dict) and "dashBoards" in payload:
+        if "dashBoards" in payload:
             records = payload.get("dashBoards") or []
-        elif isinstance(payload, dict):
-            records = [payload]  # a single-dashboard fetch
         else:
-            return
+            records = [payload]  # a single-dashboard fetch
 
         fresh = [r for r in records if isinstance(r, dict)]
         if frame.cmd == CMD_LOAD_PROFILE_GZIPPED:

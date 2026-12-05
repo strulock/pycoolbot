@@ -16,11 +16,12 @@ from .client import (
     CoolbotClient,
     CoolbotConnectionError,
     CoolbotError,
+    CoolbotProtocolError,
 )
 from .models import CoolbotDevice, build_devices, target_for
 from .protocol import hash_password
 
-__version__ = "0.2.2"
+__version__ = "0.3.0"
 
 __all__ = [
     "CoolbotAuthError",
@@ -28,6 +29,7 @@ __all__ = [
     "CoolbotConnectionError",
     "CoolbotDevice",
     "CoolbotError",
+    "CoolbotProtocolError",
     "build_devices",
     "hash_password",
     "target_for",
